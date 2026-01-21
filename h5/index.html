@@ -410,7 +410,8 @@
                 'mscorlib.dll.bytes',
                 'System.dll.bytes',
                 'System.Core.dll.bytes',
-                'CoreTests.dll.bytes'
+                'CoreTests.dll.bytes',
+                'CoreTests.pdb.bytes'
             ];
 
             const fileList = document.getElementById('file-list');
@@ -435,7 +436,7 @@
                     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
                     const buffer = await response.arrayBuffer();
-                    const assemblyName = filename.replace('.dll.bytes', '');
+                    const assemblyName = filename.replace('.bytes', '');
                     assemblyCache[assemblyName] = new Uint8Array(buffer);
 
                     const fileSize = formatFileSize(buffer.byteLength);
@@ -480,15 +481,16 @@
                     }
 
                     // 实现 load_assembly_file 回调
-                    Module.load_assembly_file = function(namePtr, bufPtr, sizePtr) {
+                    Module.load_assembly_file = function(namePtr, extensionPtr, bufPtr, sizePtr) {
                         const assemblyName = readCString(namePtr);
-                        log(`📂 正在加载程序集: ${assemblyName}`, 'info');
-
-                        if (assemblyCache[assemblyName]) {
-                            const data = assemblyCache[assemblyName];
+                        const extension = readCString(extensionPtr);
+                        log(`📂 正在加载程序集: ${assemblyName} with extension: ${extension}`, 'info');
+                        const fileName = extension ? `${assemblyName}.${extension}` : assemblyName;
+                        if (assemblyCache[fileName]) {
+                            const data = assemblyCache[fileName];
                             try {
                                 // 在 WASM 内存中分配空间（使用 runtime allocate，内部调用 _malloc）
-                                const ptr = Module.allocate(data);
+                                const ptr = Module._malloc(data.length);
 
                                 // 将数据写入 WASM 内存（allocate 已写入，但为安全起见再 set 一次覆盖）
                                 Module.HEAPU8.set(data, ptr);
@@ -504,7 +506,7 @@
                                 return 1;
                             }
                         } else {
-                            log(`   ✗ 程序集未找到: ${assemblyName}`, 'error');
+                            log(`   ✗ 文件未找到: ${fileName}`, (extension == 'dll' ? 'error' : 'warning'));
                             return 1;
                         }
                     };
@@ -572,9 +574,9 @@
                 updateStatus('last-result', 'loading', '执行中...');
 
                 // 加载程序集
-                const load_assemby = Module.cwrap('load_assemby', 'number', ['string']);
+                const load_assembly = Module.cwrap('load_assembly', 'number', ['string']);
                 log('📂 加载 CoreTests 程序集...', 'info');
-                const assemblyPtr = load_assemby('CoreTests');
+                const assemblyPtr = load_assembly('CoreTests');
 
                 if (assemblyPtr === 0) {
                     log('❌ 程序集加载失败', 'error');
